@@ -8,9 +8,9 @@
 <title>Autoškola HR–UA · Тренувальний екзамен</title>
 <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
 <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
-<link rel="stylesheet" href="styles.css?v=3">
+<link rel="stylesheet" href="styles.css?v=4">
 <script defer src="data.js"></script>
-<script defer src="app.js?v=4"></script>
+<script defer src="app.js?v=5"></script>
 </head>
 <body>
 <header class="header"><div class="head-inner">
@@ -43,6 +43,13 @@
    <button type="button" class="btn secondary backup-import" id="backup-import-home">Відновити історію з файлу</button>
   </div>
   <div class="home-card"><h2>Як це працює</h2><p>Можна обирати одну або кілька літер, номер зображення чи вводити число. Переходьте між питаннями в будь-якому порядку. Після завершення буде коротка таблиця з оцінкою кожної відповіді.</p><p class="hint">* Зазвичай чотири, після вичерпання незасвоєних питань про пріоритет — два (за потреби повторно) — налаштування цього тренажера, а не підтверджена офіційна квота. Час не зупиняється після закриття сторінки.</p>
+   <div class="turbo-panel">
+    <label class="turbo-choice" for="turbo-mode">
+      <span class="turbo-copy"><strong>Турборежим — фокус на помилках</strong><small id="turbo-available">Перевірка історії…</small></span>
+      <input type="checkbox" id="turbo-mode" aria-describedby="turbo-available">
+    </label>
+    <p class="hint">До 38 питань з усієї історії помилок, включно з уже засвоєними, без очікування інтервалів. Решта місць — інші питання. Звичайний режим не змінюється.</p>
+  </div>
    <div class="home-actions"><button class="btn primary" id="start-btn" type="button">Почати новий екзамен</button><button class="btn secondary" id="resume-btn" type="button" hidden>Продовжити попередній</button><button class="btn secondary" id="show-last-btn" type="button" hidden>Попередній результат</button></div>
   </div>
   <p class="disclaimer">Навчальний прототип на основі наданих PDF, не офіційна екзаменаційна система HAK. Історія помилок і відповіді зберігаються тільки в цьому браузері.</p>

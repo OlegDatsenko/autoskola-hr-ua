@@ -213,6 +213,12 @@
   $('history-active').textContent=String(queued);
   $('history-summary').textContent=`Охоплено: ${BANK_SIZE-stats.unrecorded} із ${BANK_SIZE}. Засвоєно: ${stats.mastered}. На повторення: ${queued}.`;
   $('home-stage').textContent=stats.unrecorded===0?'Режим закріплення — ціль 20 / 12 / 6 питань (за наявності).':'Режим освоєння — нові питання та до 2 відкладених повторень за екзамен.';
+  const mistakeCount=EXAM_QUESTIONS.filter(q=>hasMistake(q.id)).length;
+  const turbo=$('turbo-mode');turbo.disabled=mistakeCount===0;
+  if(!mistakeCount)turbo.checked=false;
+  $('turbo-available').textContent=mistakeCount
+   ? `Питань із помилками: ${mistakeCount}. У наступний іспит увійдуть ${Math.min(TOTAL,mistakeCount)} із них.`
+   : 'Питань з історією помилок поки немає.';
   const active=state && !state.finishedAt && state.ids.length>=1;
   $('resume-btn').hidden=!active;
   $('show-last-btn').hidden=!(state && state.finishedAt);
@@ -255,7 +261,18 @@
   const inPriority=()=>selected.filter(id=>prioritySet.has(id)).length;
   const due=pendingReview().filter(isDue);
   let mode;
-  if(all.some(id=>!wasSeen(id))){
+  if($('turbo-mode').checked && all.some(hasMistake)){
+   // Focus on the complete lifetime mistake history, ignoring spaced-review delays.
+   mode='turbo';
+   const mistakes=all.filter(hasMistake);
+   take(weightedSample(mistakes.filter(id=>progress.questions[id]?.status==='review'),TOTAL,true),TOTAL);
+   take(weightedSample(mistakes.filter(id=>!chosen.has(id)),TOTAL-selected.length,true),TOTAL-selected.length);
+   // Only use the right-of-way quota as a filler, never displacing mistakes.
+   const priorityFill=Math.max(0,Math.min(2,TOTAL-selected.length)-inPriority());
+   take(shuffled(PRIORITY_IDS.filter(id=>!chosen.has(id))),priorityFill);
+   take(shuffled(all.filter(id=>!wasSeen(id)&&!chosen.has(id))),TOTAL-selected.length);
+   take(oldestFirst(all.filter(id=>!chosen.has(id)),TOTAL-selected.length),TOTAL-selected.length);
+  }else if(all.some(id=>!wasSeen(id))){
    mode='coverage';
    const unseen=all.filter(id=>!wasSeen(id));
    const unseenPriority=unseen.filter(id=>prioritySet.has(id));
@@ -299,7 +316,7 @@
    if(selected.length<TOTAL)take(oldestFirst(all.filter(id=>!chosen.has(id)),TOTAL-selected.length),TOTAL-selected.length);
   }
   const ids=shuffled(selected);
-  if(!ids.length||ids.length>TOTAL||new Set(ids).size!==ids.length||ids.filter(id=>prioritySet.has(id)).length<2){
+  if(!ids.length||ids.length>TOTAL||new Set(ids).size!==ids.length||(mode!=='turbo'&&ids.filter(id=>prioritySet.has(id)).length<2)){
    alert('Не вдалося сформувати екзамен із доступних питань.');return;
   }
   const reviewIds=ids.filter(id=>hasMistake(id));
@@ -370,7 +387,7 @@
  function renderExam(){
   if(!state || state.finishedAt)return;
   if(Date.now()>=state.endAt){finishExam('time');return}
-  const q=activeQ();$('q-progress').textContent='ПИТАННЯ '+(state.index+1)+' ІЗ '+state.ids.length;
+  const q=activeQ();$('q-progress').textContent=(state.mode==='turbo'?'ТУРБО · ':'')+'ПИТАННЯ '+(state.index+1)+' ІЗ '+state.ids.length;
   $('q-heading').textContent='Питання №'+q.id;
   $('q-type').textContent=q.type==='multi'?'Варіанти A–D':q.type==='picture'?'Вибір зображення 1–3':'Числова відповідь';
   $('priority-label').hidden=!prioritySet.has(q.id);$('review-label').hidden=!state.reviewIds.includes(q.id);
@@ -453,7 +470,7 @@
   const p=state.ids.filter(id=>prioritySet.has(id)),failed=p.filter(id=>!isCorrect(id));
   $('priority-note').textContent='Питання про пріоритет руху: '+p.length+' у цьому варіанті, неправильних відповідей: '+failed.length+'.';
   const incorrect=state.ids.filter(id=>!isCorrect(id)).length;
-  $('history-result').textContent=`З історії помилок включено: ${state.reviewIds.length}. Потребують закріплення: ${pendingReview().length}. Неправильних або пропущених у цьому екзамені: ${incorrect}.`;
+  $('history-result').textContent=`${state.mode==='turbo'?'Турборежим. ':''}З історії помилок включено: ${state.reviewIds.length}. Потребують закріплення: ${pendingReview().length}. Неправильних або пропущених у цьому екзамені: ${incorrect}.`;
   drawOverview();$('show-key').checked=false;fillResultTable();
  }
  function fillResultTable(){
