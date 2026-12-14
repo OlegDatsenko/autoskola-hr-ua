@@ -292,9 +292,11 @@
   }else{
    const eligible=all.filter(id=>!excluded.has(id));
    const availableTraps=TRAP_IDS.filter(id=>!excluded.has(id));
-   const oldHadHistorical=!!last?.entries?.some(e=>trapSet.has(e.id)&&hasMistake(e.id));
+   // Reserve one slot for a historical mistake whenever available;
+   // prefer an unseen trap for the other slot so the remaining bank stays reachable.
    const historyTraps=availableTraps.filter(hasMistake);
-   if(historyTraps.length&&(!last||!oldHadHistorical))take(queueOrder(historyTraps),1);
+   if(historyTraps.length)take(queueOrder(historyTraps),1);
+   take(shuffled(availableTraps.filter(id=>!chosen.has(id)&&!wasSeen(id))),2-selected.length);
    take(queueOrder(availableTraps.filter(id=>!chosen.has(id))),2-selected.length);
    const rest=eligible.filter(id=>!trapSet.has(id));
    const restSet=new Set(rest);
