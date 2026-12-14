@@ -8,7 +8,9 @@
  let STORE=null, HISTORY_STORE=null, unlocked=false, history={version:1,wrongs:{},processed:[]};
  const $ = id => document.getElementById(id);
  const byId = new Map(EXAM_QUESTIONS.map(q => [q.id, q]));
- const prioritySet = new Set(PRIORITY_IDS);
+ const prioritySet=new Set(PRIORITY_IDS),trapSet=new Set(TRAP_IDS);
+ if(PRIORITY_IDS.length!==52||TRAP_IDS.length!==17||!TRAP_IDS.every(id=>prioritySet.has(id)&&/^[A-D]{2,}$/.test(byId.get(id)?.key||'')))
+  throw Error('Некоректна класифікація пріоритетних питань.');
  // Coordinates of the original light-blue numeric answer blanks, derived from the unchanged PDF page images.
  const NUMERIC_RECTS = {"337":[27.356,41.603,11.111,7.909],"339":[20.307,41.603,11.111,7.909],"341":[20.307,41.603,11.111,7.909],"342":[22.529,76.49,11.111,7.909],"343":[20.307,41.603,11.111,7.909],"344":[20.307,41.603,11.111,7.909],"456":[23.985,41.603,11.188,7.909],"457":[23.985,41.603,11.188,7.909],"458":[23.985,41.603,11.188,7.909],"459":[23.985,41.603,11.188,7.909],"460":[23.985,41.603,11.188,7.909],"466":[27.356,75.731,11.111,7.801],"513":[20.307,41.603,11.111,7.909],"514":[20.307,41.603,11.111,7.909],"551":[20.307,41.603,11.111,7.909],"566":[20.307,41.603,11.111,7.909],"690":[20.307,41.603,11.111,7.909]};
  let state=null, zoomed=false, currentScreen='gate', confirmation=null;
@@ -60,8 +62,12 @@
    q.wrongCount=Math.max(old,present,missingCount);
   }
  };
- const completedExams=()=>progress.exams.length;
+ const isNormalMode=m=>m!=='turbo'&&m!=='traps';
+ const normalExams=()=>progress.exams.filter(e=>isNormalMode(e.mode));
+ const completedExams=()=>normalExams().length;
  const nextExamNumber=()=>completedExams()+1;
+ const lastNormal=()=>normalExams().at(-1)||null;
+ const lastNormalIds=()=>new Set((lastNormal()?.entries||[]).map(e=>e.id));
  const wasSeen=id=>!!progress.questions[id]?.status;
  const hasMistake=id=>(Number(progress.questions[id]?.wrongCount)||0)>0;
  const isDue=id=>progress.questions[id]?.status==='review' && (Number(progress.questions[id]?.dueExam)||0)<=nextExamNumber();
@@ -70,7 +76,7 @@
   (Number(progress.questions[b]?.wrongCount)||0)-(Number(progress.questions[a]?.wrongCount)||0)).slice(0,count);
  const ageOf=id=>{
   const x=progress.questions[id]||{};
-  return Number(x.lastSeenExam)||0;
+  return Number(x.lastSeenNormalExam??x.lastSeenExam)||0;
  };
  const recencyWeight=id=>{
   const age=completedExams()-ageOf(id);
@@ -214,8 +220,11 @@
   $('history-summary').textContent=`Охоплено: ${BANK_SIZE-stats.unrecorded} із ${BANK_SIZE}. Засвоєно: ${stats.mastered}. На повторення: ${queued}.`;
   $('home-stage').textContent=stats.unrecorded===0?'Режим закріплення — ціль 20 / 12 / 6 питань (за наявності).':'Режим освоєння — нові питання та до 2 відкладених повторень за екзамен.';
   const mistakeCount=EXAM_QUESTIONS.filter(q=>hasMistake(q.id)).length;
-  const turbo=$('turbo-mode');turbo.disabled=mistakeCount===0;
+  const turbo=$('turbo-mode'),traps=$('trap-mode');
+  if(traps.checked)turbo.checked=false;
+  turbo.disabled=traps.checked||mistakeCount===0;
   if(!mistakeCount)turbo.checked=false;
+  $('trap-available').textContent='17 питань із кількома правильними відповідями. 38 питань, 45 хвилин.';
   $('turbo-available').textContent=mistakeCount
    ? `Питань із помилками: ${mistakeCount}. У наступний іспит увійдуть ${Math.min(TOTAL,mistakeCount)} із них.`
    : 'Питань з історією помилок поки немає.';
@@ -253,74 +262,72 @@
  function startExam(){
   if(!unlocked)return;
   const all=EXAM_QUESTIONS.map(q=>q.id),selected=[],chosen=new Set();
-  const take=(ids,count)=>{
-   for(const id of ids){if(selected.length>=TOTAL || count<=0)break;
+  const take=(pool,count)=>{
+   for(const id of pool){if(selected.length>=TOTAL||count<=0)break;
     if(!chosen.has(id)){selected.push(id);chosen.add(id);count--}
    }
   };
-  const inPriority=()=>selected.filter(id=>prioritySet.has(id)).length;
-  const due=pendingReview().filter(isDue);
-  let mode;
-  if($('turbo-mode').checked && all.some(hasMistake)){
-   // Focus on the complete lifetime mistake history, ignoring spaced-review delays.
-   mode='turbo';
+  const last=lastNormal(),excluded=lastNormalIds();
+  const rank=id=>trapSet.has(id)&&progress.questions[id]?.status==='review'?3:
+                   progress.questions[id]?.status==='review'?2:
+                   hasMistake(id)?1:0;
+  const queueOrder=ids=>shuffled(ids).sort((a,b)=>rank(b)-rank(a)||ageOf(a)-ageOf(b));
+  const mode=$('trap-mode').checked?'traps':
+             $('turbo-mode').checked&&all.some(hasMistake)?'turbo':
+             all.some(id=>!wasSeen(id))?'coverage':'reinforcement';
+  if(mode==='traps'){
+   take(shuffled(TRAP_IDS),17);
+   const other=all.filter(id=>!trapSet.has(id));
+   take(queueOrder(other.filter(hasMistake)),TOTAL-selected.length);
+   take(oldestFirst(other.filter(id=>/^[A-D]{2,}$/.test(byId.get(id).key)&&!chosen.has(id)),TOTAL-selected.length),TOTAL-selected.length);
+   take(oldestFirst(other.filter(id=>!chosen.has(id)),TOTAL-selected.length),TOTAL-selected.length);
+  }else if(mode==='turbo'){
    const mistakes=all.filter(hasMistake);
-   take(weightedSample(mistakes.filter(id=>progress.questions[id]?.status==='review'),TOTAL,true),TOTAL);
-   take(weightedSample(mistakes.filter(id=>!chosen.has(id)),TOTAL-selected.length,true),TOTAL-selected.length);
-   // Only use the right-of-way quota as a filler, never displacing mistakes.
-   const priorityFill=Math.max(0,Math.min(2,TOTAL-selected.length)-inPriority());
-   take(shuffled(PRIORITY_IDS.filter(id=>!chosen.has(id))),priorityFill);
+   take(queueOrder(mistakes.filter(id=>progress.questions[id]?.status==='review')),TOTAL);
+   take(queueOrder(mistakes.filter(id=>!chosen.has(id))),TOTAL-selected.length);
+   const inPriority=()=>selected.filter(id=>prioritySet.has(id)).length;
+   take(shuffled(PRIORITY_IDS.filter(id=>!chosen.has(id))),Math.max(0,2-inPriority()));
    take(shuffled(all.filter(id=>!wasSeen(id)&&!chosen.has(id))),TOTAL-selected.length);
    take(oldestFirst(all.filter(id=>!chosen.has(id)),TOTAL-selected.length),TOTAL-selected.length);
-  }else if(all.some(id=>!wasSeen(id))){
-   mode='coverage';
-   const unseen=all.filter(id=>!wasSeen(id));
-   const unseenPriority=unseen.filter(id=>prioritySet.has(id));
-   const quota=unseenPriority.length>=4?4:2;
-   const earlyPriority=dueOrder(due.filter(id=>prioritySet.has(id)),Math.min(MAX_REVIEW,quota));
-   take(earlyPriority,quota);
-   take(shuffled(unseenPriority),quota-inPriority());
-   // Explicit priority quota exception: old mastered questions may appear for road-safety practice.
-   if(inPriority()<quota){
-    take(oldestFirst(PRIORITY_IDS.filter(id=>!chosen.has(id)&&mastered(id)),quota-inPriority()),quota-inPriority());
-   }
-   const reviewSlots=MAX_REVIEW-earlyPriority.length;
-   take(dueOrder(due.filter(id=>!prioritySet.has(id)),reviewSlots),reviewSlots);
-   take(shuffled(unseen.filter(id=>!prioritySet.has(id))),TOTAL-selected.length);
-   // The final coverage exam can be shorter than 38 rather than silently repeating mastered questions.
   }else{
-   mode='reinforcement';
-   const eligible=all.filter(id=>progress.questions[id]?.status!=='review'||isDue(id));
-   const dueEligible=dueOrder(due,TOTAL);
-   // Reserve at least two priority questions while respecting review cooldown whenever possible.
-   const mandatory=[];
-   const reserve=(pool,n)=>{for(const id of pool){if(mandatory.length>=n)break;if(!mandatory.includes(id))mandatory.push(id)}};
-   reserve(dueEligible.filter(id=>prioritySet.has(id)),2);
-   reserve(weightedSample(eligible.filter(id=>prioritySet.has(id)&&hasMistake(id)&&!mandatory.includes(id)),2,true),2);
-   reserve(oldestFirst(eligible.filter(id=>prioritySet.has(id)&&!mandatory.includes(id)),2),2);
-   if(mandatory.length<2)reserve(oldestFirst(PRIORITY_IDS.filter(id=>!mandatory.includes(id)),2),2);
-   const mandatoryWrong=mandatory.filter(hasMistake),mandatoryClean=mandatory.filter(id=>!hasMistake(id));
-   take(mandatoryWrong,REINFORCE_HISTORY);
-   const missingHistory=REINFORCE_HISTORY-selected.length;
-   take(dueEligible.filter(hasMistake),missingHistory);
-   take(weightedSample(eligible.filter(hasMistake).filter(id=>!chosen.has(id)),REINFORCE_HISTORY-selected.length,true),REINFORCE_HISTORY-selected.length);
-   // Reserve the originally required clean priority questions as part of the clean category.
-   const baseClean=selected.length;
-   take(mandatoryClean,REINFORCE_CLEAN);
-   take(weightedSample(eligible.filter(id=>!hasMistake(id)&&!chosen.has(id)),REINFORCE_CLEAN-(selected.length-baseClean),false),REINFORCE_CLEAN-(selected.length-baseClean));
-   const baseOldest=selected.length;
-   take(oldestFirst(eligible.filter(id=>!chosen.has(id)),REINFORCE_OLDEST),REINFORCE_OLDEST);
-   // If a group has too few questions, use remaining eligible ones to still form 38.
-   take(oldestFirst(eligible.filter(id=>!chosen.has(id)),TOTAL-selected.length),TOTAL-selected.length);
-   // Even extreme/imperfect imported histories must never yield an empty exam.
-   if(selected.length<TOTAL)take(oldestFirst(all.filter(id=>!chosen.has(id)),TOTAL-selected.length),TOTAL-selected.length);
+   const eligible=all.filter(id=>!excluded.has(id));
+   const availableTraps=TRAP_IDS.filter(id=>!excluded.has(id));
+   // Reserve one slot for a historical mistake whenever available;
+   // prefer an unseen trap for the other slot so the remaining bank stays reachable.
+   const historyTraps=availableTraps.filter(hasMistake);
+   if(historyTraps.length)take(queueOrder(historyTraps),1);
+   take(shuffled(availableTraps.filter(id=>!chosen.has(id)&&!wasSeen(id))),2-selected.length);
+   take(queueOrder(availableTraps.filter(id=>!chosen.has(id))),2-selected.length);
+   const rest=eligible.filter(id=>!trapSet.has(id));
+   const restSet=new Set(rest);
+   const due=pendingReview().filter(isDue).filter(id=>restSet.has(id));
+   if(mode==='coverage'){
+    const unseen=rest.filter(id=>!wasSeen(id));
+    const usedReviews=selected.filter(id=>progress.questions[id]?.status==='review').length;
+    const reviewSlots=Math.max(0,MAX_REVIEW-usedReviews);
+    take(dueOrder(due,reviewSlots),reviewSlots);
+    const quota=rest.filter(id=>prioritySet.has(id)&&!wasSeen(id)).length>=2?4:2;
+    const priorityFill=Math.max(0,quota-selected.filter(id=>prioritySet.has(id)).length);
+    take(shuffled(unseen.filter(id=>prioritySet.has(id)&&!chosen.has(id))),priorityFill);
+    take(shuffled(unseen.filter(id=>!chosen.has(id))),TOTAL-selected.length);
+    take(oldestFirst(rest.filter(id=>!chosen.has(id)),TOTAL-selected.length),TOTAL-selected.length);
+   }else{
+    const historyNeed=()=>Math.max(0,REINFORCE_HISTORY-selected.filter(hasMistake).length);
+    take(dueOrder(due.filter(hasMistake),historyNeed()),historyNeed());
+    take(queueOrder(rest.filter(id=>hasMistake(id)&&!chosen.has(id))),historyNeed());
+    const cleanNeed=()=>Math.max(0,REINFORCE_CLEAN-selected.filter(id=>!hasMistake(id)).length);
+    take(weightedSample(rest.filter(id=>!hasMistake(id)&&!chosen.has(id)),cleanNeed(),false),cleanNeed());
+    take(oldestFirst(rest.filter(id=>!chosen.has(id)),REINFORCE_OLDEST),REINFORCE_OLDEST);
+    take(oldestFirst(rest.filter(id=>!chosen.has(id)),TOTAL-selected.length),TOTAL-selected.length);
+   }
+   if(selected.some(id=>excluded.has(id)))throw Error('Повтор питання попереднього звичайного іспиту.');
   }
-  const ids=shuffled(selected);
-  if(!ids.length||ids.length>TOTAL||new Set(ids).size!==ids.length||(mode!=='turbo'&&ids.filter(id=>prioritySet.has(id)).length<2)){
+  const ids=shuffled(selected),trapsSelected=ids.filter(id=>trapSet.has(id)).length;
+  if(ids.length!==TOTAL||new Set(ids).size!==TOTAL||
+     (mode!=='turbo'&&trapsSelected!==(mode==='traps'?17:2))){
    alert('Не вдалося сформувати екзамен із доступних питань.');return;
   }
-  const reviewIds=ids.filter(id=>hasMistake(id));
-  const now=Date.now();
+  const reviewIds=ids.filter(hasMistake),now=Date.now();
   state={version:VERSION,examId:String(now)+'_'+Math.random().toString(36).slice(2,9),ids,reviewIds,mode,
    answers:{},index:0,startedAt:now,endAt:now+DURATION,finishedAt:null,reason:null};
   zoomed=false;safeSet(state);showScreen('exam');renderExam();
@@ -379,7 +386,7 @@
   }
  }
  function drawNav(){
-  $('answered-count').textContent=answeredCount()+' із '+TOTAL+' з відповіддю';const nav=$('question-nav');nav.replaceChildren();
+  $('answered-count').textContent=answeredCount()+' із '+state.ids.length+' з відповіддю';const nav=$('question-nav');nav.replaceChildren();
   state.ids.forEach((id,i)=>{
    const b=document.createElement('button');b.type='button';b.className='q-chip'+(isAnswered(id)?' answered':'')+(i===state.index?' current':'');b.textContent=String(i+1);b.setAttribute('aria-label','Питання '+(i+1)+'; оригінал №'+id+(isAnswered(id)?'; відповідь є':''));b.setAttribute('aria-current',i===state.index?'step':'false');b.addEventListener('click',()=>move(i));nav.append(b)
   });
@@ -387,10 +394,10 @@
  function renderExam(){
   if(!state || state.finishedAt)return;
   if(Date.now()>=state.endAt){finishExam('time');return}
-  const q=activeQ();$('q-progress').textContent=(state.mode==='turbo'?'ТУРБО · ':'')+'ПИТАННЯ '+(state.index+1)+' ІЗ '+state.ids.length;
+  const q=activeQ();$('q-progress').textContent=(state.mode==='traps'?'КРИТИЧНІ ПАСТКИ · ':state.mode==='turbo'?'ТУРБО · ':'')+'ПИТАННЯ '+(state.index+1)+' ІЗ '+state.ids.length;
   $('q-heading').textContent='Питання №'+q.id;
   $('q-type').textContent=q.type==='multi'?'Варіанти A–D':q.type==='picture'?'Вибір зображення 1–3':'Числова відповідь';
-  $('priority-label').hidden=!prioritySet.has(q.id);$('review-label').hidden=!state.reviewIds.includes(q.id);
+  $('priority-label').hidden=!prioritySet.has(q.id);$('trap-label').hidden=!trapSet.has(q.id);$('review-label').hidden=!state.reviewIds.includes(q.id);
   $('q-image').src='questions/'+String(q.id).padStart(3,'0')+'.webp';
   $('q-image').alt='Оригінальна PDF-сторінка із запитанням №'+q.id;
   $('q-image').onerror=()=>{$('saved-status').textContent='Не вдалося відкрити зображення №'+q.id+'. Перевірте папку questions.'};
@@ -417,7 +424,7 @@
    // Already-processed old exam: import its entries without incrementing historical counts a second time.
    if(oldProcessed && old.status){
     progress.questions[id]={...old,lastAttemptAt:old.lastAttemptAt||state.finishedAt,
-     lastSeenExam:old.lastSeenExam||ordinal};
+     lastSeenExam:old.lastSeenExam||ordinal,lastSeenNormalExam:old.lastSeenNormalExam??old.lastSeenExam??0};
     continue;
    }
    const errorCount=hadError+(!correct&&(!oldProcessed||!old.status)?1:0);
@@ -435,7 +442,7 @@
    }
    progress.questions[id]={...old,status,wrongCount:errorCount,
     rightCount:(Number(old.rightCount)||0)+(correct&&!oldProcessed?1:0),
-    correctStreak,dueExam,lastSeenExam:ordinal,lastAttemptAt:state.finishedAt,
+    correctStreak,dueExam,lastSeenExam:ordinal,lastSeenNormalExam:isNormalMode(state.mode)?ordinal:(old.lastSeenNormalExam??old.lastSeenExam??0),lastAttemptAt:state.finishedAt,
     lastWrongAt:!correct?state.finishedAt:old.lastWrongAt||null,
     lastCorrectAt:correct?state.finishedAt:old.lastCorrectAt||null};
    // This separate legacy record preserves every known mistake, even after mastery.
@@ -468,9 +475,11 @@
   $('result-percent').textContent=Math.round(100*correct/state.ids.length)+'%';
   $('result-reason').textContent=state.reason==='time'?'Час вичерпано: незаповнені питання оцінено як неправильні.':'Завершено вручну. Незаповнені питання оцінено як неправильні.';
   const p=state.ids.filter(id=>prioritySet.has(id)),failed=p.filter(id=>!isCorrect(id));
-  $('priority-note').textContent='Питання про пріоритет руху: '+p.length+' у цьому варіанті, неправильних відповідей: '+failed.length+'.';
+  const traps=state.ids.filter(id=>trapSet.has(id));
+  $('priority-note').textContent='Питання про пріоритет руху: '+p.length+', помилок: '+failed.length+
+   '. Потенційні критичні пастки HAK: '+traps.length+', помилок: '+traps.filter(id=>!isCorrect(id)).length+'.';
   const incorrect=state.ids.filter(id=>!isCorrect(id)).length;
-  $('history-result').textContent=`${state.mode==='turbo'?'Турборежим. ':''}З історії помилок включено: ${state.reviewIds.length}. Потребують закріплення: ${pendingReview().length}. Неправильних або пропущених у цьому екзамені: ${incorrect}.`;
+  $('history-result').textContent=`${state.mode==='traps'?'Режим критичних пасток. ':state.mode==='turbo'?'Турборежим. ':''}З історії помилок включено: ${state.reviewIds.length}. Потребують закріплення: ${pendingReview().length}. Неправильних або пропущених у цьому екзамені: ${incorrect}.`;
   drawOverview();$('show-key').checked=false;fillResultTable();
  }
  function fillResultTable(){
@@ -501,6 +510,8 @@
  function setup(){
   $('gate-form').addEventListener('submit',ev=>{ev.preventDefault();unlock($('gate-key').value)});
   $('lock-btn').addEventListener('click',lockAccess);
+  $('trap-mode').addEventListener('change',()=>{if($('trap-mode').checked)$('turbo-mode').checked=false;updateHome()});
+  $('turbo-mode').addEventListener('change',()=>{if($('turbo-mode').checked)$('trap-mode').checked=false;updateHome()});
   $('start-btn').addEventListener('click',handleNew);$('resume-btn').addEventListener('click',()=>{if(state&&!state.finishedAt){showScreen('exam');renderExam()}});$('show-last-btn').addEventListener('click',renderResult);
   for(const suffix of ['home','result']){ $('backup-export-'+suffix).addEventListener('click',exportProgress); $('backup-import-'+suffix).addEventListener('click',()=>$('backup-import-file').click()); }
   $('backup-import-file').addEventListener('change',ev=>{const file=ev.target.files?.[0];ev.target.value='';importProgress(file)});

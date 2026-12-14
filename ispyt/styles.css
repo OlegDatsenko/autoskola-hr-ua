@@ -81,3 +81,12 @@
 #turbo-mode:focus-visible{outline:3px solid #d69b20;outline-offset:3px}
 #turbo-mode:disabled{opacity:.45;cursor:not-allowed}
 .turbo-panel .hint{font-size:12px;line-height:1.5;margin:10px 0 0}
+
+/* Matching exclusive training modes */
+#trap-mode{flex:0 0 auto;appearance:none;-webkit-appearance:none;width:44px;height:26px;position:relative;margin:0;border-radius:20px;background:#b8c7d0;cursor:pointer;transition:background .12s}
+#trap-mode::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:white;box-shadow:0 1px 3px #0003;transition:transform .12s}
+#trap-mode:checked{background:#176f8a}
+#trap-mode:checked::after{transform:translateX(18px)}
+#trap-mode:focus-visible{outline:3px solid #d69b20;outline-offset:3px}
+#trap-mode:disabled{opacity:.45;cursor:not-allowed}
+.tag.trap{background:#f2e7fb;color:#663c89}
